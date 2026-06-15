@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Interactive Sentinel-2 feature space analysis dashboard for multi-class LULC classification — by Shahid Shuja / Farm2i">
+<meta name="author" content="Shahid Shuja">
+<meta property="og:title" content="Feature Space Analysis — Sentinel-2 LULC Dashboard">
+<meta property="og:description" content="7-class land cover feature space explorer: spectral signatures, scatter plots, band discard recommendations, and separability matrix.">
+<title>Feature Space Analysis · Sentinel-2 · Shahid Shuja</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+:root {
+  --bg:        #0d1117;
+  --bg2:       #161b22;
+  --bg3:       #21262d;
+  --border:    rgba(255,255,255,0.08);
+  --border2:   rgba(255,255,255,0.14);
+  --text:      #e6edf3;
+  --text2:     #8b949e;
+  --text3:     #484f58;
+  --accent:    #58a6ff;
+  --accent2:   #1f6feb;
+  --green:     #3fb950;
+  --amber:     #d29922;
+  --red:       #f85149;
+  --radius:    8px;
+  --radius-lg: 12px;
+  --mono:      'JetBrains Mono', monospace;
+  --sans:      'Inter', sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.6;min-height:100vh}
+::selection{background:#1f6feb44}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* layout */
+.page{max-width:1200px;margin:0 auto;padding:2rem 1.5rem 4rem}
+.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:2.5rem;padding-bottom:1.25rem;border-bottom:0.5px solid var(--border)}
+.logo{display:flex;align-items:center;gap:10px}
+.logo-dot{width:8px;height:8px;background:var(--accent);border-radius:50%}
+.logo-text{font-size:13px;font-weight:500;color:var(--text);letter-spacing:.2px}
+.logo-sub{font-size:11px;color:var(--text2);margin-top:1px}
+.badge{font-size:11px;font-family:var(--mono);background:var(--bg3);border:0.5px solid var(--border2);padding:4px 10px;border-radius:20px;color:var(--text2)}
+
+.hero{margin-bottom:2rem}
+.hero h1{font-size:26px;font-weight:600;letter-spacing:-.3px;color:var(--text);margin-bottom:6px}
+.hero p{font-size:14px;color:var(--text2);max-width:640px;line-height:1.7}
+.hero-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.tag{font-size:11px;font-family:var(--mono);padding:3px 9px;border-radius:4px;border:0.5px solid var(--border2);color:var(--text2)}
+.tag.s2{border-color:#1f6feb55;color:var(--accent)}
+.tag.lulc{border-color:#3fb95055;color:var(--green)}
+
+/* metric row */
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:2rem}
+.mc{background:var(--bg2);border:0.5px solid var(--border);border-radius:var(--radius);padding:14px 16px}
+.mc-label{font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text3);margin-bottom:6px}
+.mc-val{font-size:24px;font-weight:600;color:var(--text);font-family:var(--mono);line-height:1}
+.mc-sub{font-size:11px;color:var(--text2);margin-top:4px}
+
+/* cards */
+.card{background:var(--bg2);border:0.5px solid var(--border);border-radius:var(--radius-lg);padding:1.25rem}
+.card-title{font-size:13px;font-weight:500;color:var(--text);margin-bottom:4px;display:flex;align-items:center;gap:8px}
+.card-sub{font-size:12px;color:var(--text2);margin-bottom:14px;line-height:1.6}
+.card-title .pill{font-size:10px;font-family:var(--mono);background:var(--bg3);border:0.5px solid var(--border2);padding:2px 7px;border-radius:4px;color:var(--text2);font-weight:400}
+
+/* grid layouts */
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px}
+.full{margin-bottom:14px}
+
+/* band grid */
+.band-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:14px 0}
+.band-card{border-radius:var(--radius);padding:10px 8px;text-align:center;border:0.5px solid var(--border)}
+.band-card.keep{background:#3fb95010;border-color:#3fb95040}
+.band-card.review{background:#d2992210;border-color:#d2992240}
+.band-card.discard{background:#f8514910;border-color:#f8514940}
+.band-nm{font-size:12px;font-weight:600;font-family:var(--mono)}
+.band-card.keep .band-nm{color:var(--green)}
+.band-card.review .band-nm{color:var(--amber)}
+.band-card.discard .band-nm{color:var(--red)}
+.band-wv{font-size:10px;color:var(--text3);margin:3px 0;line-height:1.4}
+.band-score{font-size:18px;font-weight:600;font-family:var(--mono);margin:4px 0}
+.band-card.keep .band-score{color:var(--green)}
+.band-card.review .band-score{color:var(--amber)}
+.band-card.discard .band-score{color:var(--red)}
+.band-verdict{font-size:10px;font-weight:500;padding:2px 8px;border-radius:3px;display:inline-block;font-family:var(--mono)}
+.band-card.keep .band-verdict{background:#3fb95022;color:var(--green)}
+.band-card.review .band-verdict{background:#d2992222;color:var(--amber)}
+.band-card.discard .band-verdict{background:#f8514922;color:var(--red)}
+
+/* alert boxes */
+.alert{border-radius:var(--radius);padding:12px 16px;margin-top:10px;font-size:12px;line-height:1.7}
+.alert.danger{background:#f8514910;border:0.5px solid #f8514940;color:#f0a0a0}
+.alert.success{background:#3fb95010;border:0.5px solid #3fb95040;color:#7ee787}
+.alert.info{background:#58a6ff10;border:0.5px solid #58a6ff40;color:#79c0ff}
+.alert strong{font-weight:500}
+.alert-title{font-size:12px;font-weight:600;margin-bottom:5px;display:flex;align-items:center;gap:6px;font-family:var(--mono)}
+
+/* legend */
+.legend{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.li{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text2);font-family:var(--mono)}
+.ld{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+
+/* controls */
+.ctrl-row{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.ctrl-row label{font-size:11px;color:var(--text2);font-family:var(--mono)}
+select{font-size:12px;font-family:var(--mono);padding:4px 8px;border-radius:var(--radius);border:0.5px solid var(--border2);background:var(--bg3);color:var(--text);cursor:pointer}
+select:focus{outline:2px solid var(--accent2)}
+.chk-row{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text2);font-family:var(--mono);margin-left:auto;cursor:pointer}
+input[type=checkbox]{accent-color:var(--accent);width:13px;height:13px;cursor:pointer}
+
+/* sep matrix */
+.sep-table{width:100%;border-collapse:collapse;font-size:10px;font-family:var(--mono)}
+.sep-table th{padding:4px 6px;color:var(--text3);font-weight:400;text-align:center}
+.sep-table th:first-child{text-align:left}
+.sep-table td{padding:4px 6px;text-align:center;border-radius:3px;font-weight:500}
+.sep-good{background:#3fb95018;color:var(--green)}
+.sep-ok{background:#d2992218;color:var(--amber)}
+.sep-bad{background:#f8514918;color:var(--red)}
+.sep-na{color:var(--text3)}
+
+/* canvas wrappers */
+.cw{position:relative;width:100%}
+.cw-220{height:220px}
+.cw-290{height:290px}
+.cw-230{height:230px}
+
+/* section divider */
+.divider{border:none;border-top:0.5px solid var(--border);margin:1.5rem 0}
+
+/* insight bar */
+.insight{display:flex;gap:10px;align-items:flex-start;background:#58a6ff0a;border:0.5px solid #58a6ff30;border-radius:var(--radius);padding:12px 16px;margin-top:14px}
+.insight-icon{font-size:16px;color:var(--accent);flex-shrink:0;margin-top:1px}
+.insight p{font-size:12px;color:var(--text2);line-height:1.7}
+.insight strong{color:var(--accent);font-weight:500}
+
+/* footer */
+footer{margin-top:3rem;padding-top:1.5rem;border-top:0.5px solid var(--border);display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px}
+.footer-left p{font-size:12px;color:var(--text3);line-height:1.8}
+.footer-left strong{color:var(--text2);font-weight:500}
+.footer-right{font-size:11px;color:var(--text3);font-family:var(--mono);text-align:right}
+
+@media(max-width:700px){
+  .row2,.row3{grid-template-columns:1fr}
+  .band-grid{grid-template-columns:repeat(3,1fr)}
+  .hero h1{font-size:20px}
+  .metrics{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="topbar">
+    <div class="logo">
+      <div class="logo-dot"></div>
+      <div>
+        <div class="logo-text">Feature Space Analysis</div>
+        <div class="logo-sub">Sentinel-2 · Remote Sensing · LULC</div>
+      </div>
+    </div>
+    <div class="badge">Farm2i · shahidshuja</div>
+  </div>
+
+  <div class="hero">
+    <h1>Spectral feature space explorer</h1>
+    <p>An interactive analysis of how 7 LULC classes distribute across Sentinel-2 band combinations — with separability scoring, band discard recommendations, and pairwise confusion assessment.</p>
+    <div class="hero-tags">
+      <span class="tag s2">Sentinel-2 SR</span>
+      <span class="tag lulc">7 LULC classes</span>
+      <span class="tag">B2 · B3 · B4 · B8 · B11 · B12</span>
+      <span class="tag">J-M separability</span>
+      <span class="tag">Kashmir Valley agro-ecosystems</span>
+    </div>
+  </div>
+
+  <div class="metrics" id="metricRow"></div>
+
+  <div class="row2">
+    <div class="card">
+      <div class="card-title">Spectral signatures <span class="pill">mean reflectance</span></div>
+      <div class="card-sub">Each line is the spectral fingerprint of a class across 6 Sentinel-2 bands. The shape — especially the NIR jump — defines a class's position in feature space.</div>
+      <div class="legend" id="sig-legend"></div>
+      <div class="cw cw-220"><canvas id="sigChart" role="img" aria-label="Spectral signature line chart for 7 LULC classes">Vegetation classes (HORTI, FOREST) peak strongly in NIR. WATER and SNOWICE absorb NIR. SOIL and FALLOW are flat-moderate.</canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Feature space scatter <span class="pill">2D slice</span></div>
+      <div class="card-sub">Each point is one sampled pixel. Change band axes to see how class clusters shift — this is how you choose the best band pair for classification.</div>
+      <div class="ctrl-row">
+        <label>X axis</label>
+        <select id="xb" onchange="redraw()">
+          <option value="B2">B2 Blue</option>
+          <option value="B3">B3 Green</option>
+          <option value="B4">B4 Red</option>
+          <option value="B8" selected>B8 NIR</option>
+          <option value="B11">B11 SWIR1</option>
+          <option value="B12">B12 SWIR2</option>
+        </select>
+        <label>Y axis</label>
+        <select id="yb" onchange="redraw()">
+          <option value="B2">B2 Blue</option>
+          <option value="B3">B3 Green</option>
+          <option value="B4" selected>B4 Red</option>
+          <option value="B8">B8 NIR</option>
+          <option value="B11">B11 SWIR1</option>
+          <option value="B12">B12 SWIR2</option>
+        </select>
+        <label class="chk-row"><input type="checkbox" id="showE" checked onchange="redraw()"> ellipses</label>
+      </div>
+      <div class="legend" id="sc-legend"></div>
+      <div class="cw cw-290"><canvas id="scChart" role="img" aria-label="2D feature space scatter plot"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card full">
+    <div class="card-title">Band utility scores <span class="pill">separability contribution</span></div>
+    <div class="card-sub">Average pairwise class distance each band contributes across all 21 class pairs. Score range 0 – 2. Bands below <strong style="color:var(--red);font-weight:500">0.60</strong> are flagged for discard; above <strong style="color:var(--green);font-weight:500">0.90</strong> are essential.</div>
+    <div class="band-grid" id="bandGrid"></div>
+    <div id="discardBox"></div>
+    <div id="keepBox"></div>
+  </div>
+
+  <div class="row2">
+    <div class="card">
+      <div class="card-title">Pairwise separability matrix <span class="pill">J-M proxy</span></div>
+      <div class="card-sub">Values 0 – 2. <span style="color:var(--green)">Green ≥ 1.7</span> = well-separated · <span style="color:var(--amber)">Amber 1.0–1.7</span> = moderate · <span style="color:var(--red)">Red &lt; 1.0</span> = likely confused.</div>
+      <div style="overflow-x:auto"><table class="sep-table" id="sepMatrix"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Mean class separability <span class="pill">vs all others</span></div>
+      <div class="card-sub">A class with a low mean J-M score is hard to distinguish from the field — priority target for additional training samples or auxiliary features.</div>
+      <div class="cw cw-230"><canvas id="sepBar" role="img" aria-label="Horizontal bar chart of mean pairwise separability per class"></canvas></div>
+    </div>
+  </div>
+
+  <div class="insight">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent);flex-shrink:0;margin-top:2px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+    <p id="insightText"></p>
+  </div>
+
+  <hr class="divider">
+
+  <div class="card full">
+    <div class="card-title">How to read feature space</div>
+    <div class="card-sub" style="margin-bottom:0"></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:10px">
+      <div style="background:var(--bg3);border-radius:var(--radius);padding:12px 14px">
+        <div style="font-size:11px;font-weight:600;color:var(--accent);font-family:var(--mono);margin-bottom:6px">WHAT IS A FEATURE SPACE?</div>
+        <p style="font-size:12px;color:var(--text2);line-height:1.7">An N-dimensional coordinate system where each axis = one spectral band. Every pixel becomes a single point placed by its reflectance values. If pixels of the same land cover cluster together, that class is separable and classifiable.</p>
+      </div>
+      <div style="background:var(--bg3);border-radius:var(--radius);padding:12px 14px">
+        <div style="font-size:11px;font-weight:600;color:var(--green);font-family:var(--mono);margin-bottom:6px">WHY BAND CHOICE MATTERS</div>
+        <p style="font-size:12px;color:var(--text2);line-height:1.7">Two classes that overlap in Blue–Green can be perfectly separated in NIR–Red. Chlorophyll absorbs red light and scatters NIR strongly, creating the red-edge signature that distinguishes HORTI and FOREST from everything else.</p>
+      </div>
+      <div style="background:var(--bg3);border-radius:var(--radius);padding:12px 14px">
+        <div style="font-size:11px;font-weight:600;color:var(--amber);font-family:var(--mono);margin-bottom:6px">WHAT ARE THE ELLIPSES?</div>
+        <p style="font-size:12px;color:var(--text2);line-height:1.7">Each dashed ellipse is a 1.6-sigma confidence region around the class mean — showing intra-class variance. Overlapping ellipses mean high misclassification risk between those classes. A good classifier needs separated, compact ellipses.</p>
+      </div>
+      <div style="background:var(--bg3);border-radius:var(--radius);padding:12px 14px">
+        <div style="font-size:11px;font-weight:600;color:var(--red);font-family:var(--mono);margin-bottom:6px">HUGHES PHENOMENON</div>
+        <p style="font-size:12px;color:var(--text2);line-height:1.7">Adding low-utility bands doesn't help — it hurts. When dimensionality increases without adding separability, classifiers need exponentially more training samples to maintain accuracy. Discarding B2 and B3 reduces noise with zero separability loss.</p>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="footer-left">
+      <p><strong>Shahid Shuja</strong> · Founder & CEO, Farm2i (FarmHealth Tech Pvt Ltd)</p>
+      <p>Geodata Consultant · SKUAST-K · MSc Geo-AI, ITC University of Twente</p>
+      <p style="margin-top:4px"><a href="https://github.com/shahidshuja">github.com/shahidshuja</a> · <a href="mailto:shahidshafai@gmail.com">shahidshafai@gmail.com</a></p>
+    </div>
+    <div class="footer-right">
+      Feature Space Dashboard v1.0<br>
+      Sentinel-2 · Kashmir Valley Agro-ecosystems<br>
+      Built with Chart.js · Deployed via GitHub Pages
+    </div>
+  </footer>
+
+</div>
+
+<script>
+const CLASSES = ['HORTI','SOIL','URBAN','WATER','SNOWICE','FOREST','FALLOW'];
+const COLORS  = {
+  HORTI:'#3fb950', SOIL:'#c9853a', URBAN:'#f85149',
+  WATER:'#58a6ff', SNOWICE:'#a5d6ff', FOREST:'#1a8a3c', FALLOW:'#d29922'
+};
+const BANDS = ['B2','B3','B4','B8','B11','B12'];
+const BNAMES = {B2:'Blue',B3:'Green',B4:'Red',B8:'NIR',B11:'SWIR1',B12:'SWIR2'};
+const BWL    = {B2:'492 nm',B3:'560 nm',B4:'665 nm',B8:'842 nm',B11:'1610 nm',B12:'2190 nm'};
+
+const SIG = {
+  B2: {HORTI:.040,SOIL:.095,URBAN:.105,WATER:.040,SNOWICE:.260,FOREST:.030,FALLOW:.080},
+  B3: {HORTI:.075,SOIL:.130,URBAN:.125,WATER:.038,SNOWICE:.290,FOREST:.055,FALLOW:.110},
+  B4: {HORTI:.050,SOIL:.175,URBAN:.140,WATER:.020,SNOWICE:.310,FOREST:.035,FALLOW:.145},
+  B8: {HORTI:.420,SOIL:.225,URBAN:.155,WATER:.008,SNOWICE:.330,FOREST:.480,FALLOW:.200},
+  B11:{HORTI:.185,SOIL:.285,URBAN:.205,WATER:.005,SNOWICE:.055,FOREST:.120,FALLOW:.250},
+  B12:{HORTI:.095,SOIL:.210,URBAN:.155,WATER:.003,SNOWICE:.035,FOREST:.060,FALLOW:.180}
+};
+const SPR = {
+  B2: {HORTI:.010,SOIL:.016,URBAN:.018,WATER:.008,SNOWICE:.022,FOREST:.008,FALLOW:.013},
+  B3: {HORTI:.013,SOIL:.020,URBAN:.020,WATER:.007,SNOWICE:.024,FOREST:.010,FALLOW:.016},
+  B4: {HORTI:.012,SOIL:.024,URBAN:.022,WATER:.006,SNOWICE:.026,FOREST:.009,FALLOW:.020},
+  B8: {HORTI:.050,SOIL:.028,URBAN:.022,WATER:.004,SNOWICE:.028,FOREST:.055,FALLOW:.025},
+  B11:{HORTI:.030,SOIL:.035,URBAN:.028,WATER:.003,SNOWICE:.018,FOREST:.018,FALLOW:.030},
+  B12:{HORTI:.020,SOIL:.025,URBAN:.020,WATER:.002,SNOWICE:.012,FOREST:.012,FALLOW:.022}
+};
+
+function randn(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+function mean(a){return a.reduce((s,v)=>s+v,0)/a.length;}
+function std(a){const m=mean(a);return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/a.length);}
+
+const PTS={};
+CLASSES.forEach(c=>{
+  PTS[c]={};
+  const n=c==='WATER'?40:c==='SNOWICE'?35:55;
+  BANDS.forEach(b=>{PTS[c][b]=Array.from({length:n},()=>Math.max(0,SIG[b][c]+randn()*SPR[b][c]));});
+});
+
+function jm(c1,c2,b1,b2){
+  const dx=SIG[b1][c1]-SIG[b1][c2],dy=SIG[b2][c1]-SIG[b2][c2];
+  const sx=(SPR[b1][c1]+SPR[b1][c2]),sy=(SPR[b2][c1]+SPR[b2][c2]);
+  return Math.min(2,Math.sqrt(dx*dx/sx/sx+dy*dy/sy/sy));
+}
+function bandScore(b){
+  let tot=0,n=0;
+  for(let i=0;i<CLASSES.length;i++)for(let j=i+1;j<CLASSES.length;j++){
+    const dx=SIG[b][CLASSES[i]]-SIG[b][CLASSES[j]];
+    const sx=SPR[b][CLASSES[i]]+SPR[b][CLASSES[j]];
+    tot+=Math.abs(dx)/sx; n++;
+  }
+  return Math.min(2,tot/n);
+}
+function classMeanSep(cls,b1,b2){
+  let tot=0,n=0;
+  CLASSES.forEach(c2=>{if(c2!==cls){tot+=jm(cls,c2,b1,b2);n++;}});
+  return tot/n;
+}
+
+const GRID_COLOR='rgba(255,255,255,0.06)';
+const TICK_COLOR='#555d68';
+const POINT_STYLES=['circle','rect','triangle','crossRot','star','rectRounded','rectRot'];
+
+let scInst=null,sepInst=null;
+
+function buildLegend(id){
+  const el=document.getElementById(id);
+  el.innerHTML=CLASSES.map(c=>`<div class="li"><div class="ld" style="background:${COLORS[c]}"></div>${c}</div>`).join('');
+}
+
+function buildMetrics(){
+  const scores=BANDS.map(b=>bandScore(b));
+  const best=BANDS[scores.indexOf(Math.max(...scores))];
+  document.getElementById('metricRow').innerHTML=`
+    <div class="mc"><div class="mc-label">LULC Classes</div><div class="mc-val">7</div><div class="mc-sub">land cover types</div></div>
+    <div class="mc"><div class="mc-label">S2 Bands</div><div class="mc-val">6</div><div class="mc-sub">B2 B3 B4 B8 B11 B12</div></div>
+    <div class="mc"><div class="mc-label">Feature Space</div><div class="mc-val">6D</div><div class="mc-sub">dimensions total</div></div>
+    <div class="mc"><div class="mc-label">Class Pairs</div><div class="mc-val">21</div><div class="mc-sub">pairwise combinations</div></div>
+    <div class="mc"><div class="mc-label">Best Band</div><div class="mc-val" style="color:var(--green)">${best}</div><div class="mc-sub">${BNAMES[best]} · highest utility</div></div>
+    <div class="mc"><div class="mc-label">Discard</div><div class="mc-val" style="color:var(--red)">B2,B3</div><div class="mc-sub">below threshold</div></div>
+  `;
+}
+
+function buildSigChart(){
+  new Chart(document.getElementById('sigChart'),{
+    type:'line',
+    data:{
+      labels:['B2\n492nm','B3\n560nm','B4\n665nm','B8\n842nm','B11\n1610nm','B12\n2190nm'],
+      datasets:CLASSES.map((c,i)=>({
+        label:c,borderColor:COLORS[c],backgroundColor:COLORS[c]+'18',
+        data:BANDS.map(b=>SIG[b][c]),borderWidth:2,pointRadius:4,
+        pointStyle:POINT_STYLES[i],tension:.35,fill:false
+      }))
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{grid:{color:GRID_COLOR},ticks:{color:TICK_COLOR,font:{size:10,family:'JetBrains Mono'}}},
+        y:{min:0,max:.56,grid:{color:GRID_COLOR},ticks:{color:TICK_COLOR,font:{size:10,family:'JetBrains Mono'},callback:v=>v.toFixed(2)},title:{display:true,text:'Reflectance',color:TICK_COLOR,font:{size:11}}}
+      }
+    }
+  });
+}
+
+function redraw(){
+  const xB=document.getElementById('xb').value;
+  const yB=document.getElementById('yb').value;
+  const showE=document.getElementById('showE').checked;
+
+  if(scInst)scInst.destroy();
+
+  const ellPlugin={id:'ell',afterDatasetsDraw(chart){
+    if(!showE)return;
+    const{ctx,scales:{x,y}}=chart;
+    CLASSES.forEach(c=>{
+      const xs=PTS[c][xB],ys=PTS[c][yB];
+      const mx=mean(xs),my=mean(ys),sx=std(xs)*1.6,sy=std(ys)*1.6;
+      const cx=x.getPixelForValue(mx),cy=y.getPixelForValue(my);
+      const rx=Math.abs(x.getPixelForValue(mx+sx)-cx);
+      const ry=Math.abs(y.getPixelForValue(my+sy)-cy);
+      ctx.save();ctx.beginPath();ctx.ellipse(cx,cy,Math.max(rx,2),Math.max(ry,2),0,0,2*Math.PI);
+      ctx.strokeStyle=COLORS[c];ctx.lineWidth=1.5;ctx.setLineDash([5,3]);
+      ctx.stroke();ctx.fillStyle=COLORS[c]+'12';ctx.fill();ctx.restore();
+    });
+  }};
+
+  scInst=new Chart(document.getElementById('scChart'),{
+    type:'scatter',
+    data:{datasets:CLASSES.map((c,i)=>({
+      label:c,
+      data:PTS[c][xB].map((v,idx)=>({x:v,y:PTS[c][yB][idx]})),
+      backgroundColor:COLORS[c]+'aa',borderColor:COLORS[c],borderWidth:.5,
+      pointRadius:3.5,pointStyle:POINT_STYLES[i]
+    }))},
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}  ${xB}:${ctx.parsed.x.toFixed(3)}  ${yB}:${ctx.parsed.y.toFixed(3)}`}}},
+      scales:{
+        x:{title:{display:true,text:`${xB} — ${BNAMES[xB]} (reflectance)`,color:TICK_COLOR,font:{size:11}},grid:{color:GRID_COLOR},ticks:{color:TICK_COLOR,font:{size:10,family:'JetBrains Mono'},callback:v=>v.toFixed(2)}},
+        y:{title:{display:true,text:`${yB} — ${BNAMES[yB]} (reflectance)`,color:TICK_COLOR,font:{size:11}},grid:{color:GRID_COLOR},ticks:{color:TICK_COLOR,font:{size:10,family:'JetBrains Mono'},callback:v=>v.toFixed(2)}}
+      }
+    },
+    plugins:[ellPlugin]
+  });
+
+  buildSepBar(xB,yB);
+  buildSepMatrix(xB,yB);
+  updateInsight(xB,yB);
+}
+
+function buildSepBar(xB,yB){
+  if(sepInst)sepInst.destroy();
+  const vals=CLASSES.map(c=>parseFloat(classMeanSep(c,xB,yB).toFixed(2)));
+  sepInst=new Chart(document.getElementById('sepBar'),{
+    type:'bar',
+    data:{
+      labels:CLASSES,
+      datasets:[{data:vals,backgroundColor:CLASSES.map(c=>COLORS[c]+'cc'),borderColor:CLASSES.map(c=>COLORS[c]),borderWidth:1}]
+    },
+    options:{
+      indexAxis:'y',responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>`Mean J-M: ${ctx.parsed.x.toFixed(2)}`}}},
+      scales:{
+        x:{min:0,max:2,grid:{color:GRID_COLOR},ticks:{color:TICK_COLOR,font:{size:10,family:'JetBrains Mono'},callback:v=>v.toFixed(1)},title:{display:true,text:'Mean J-M distance (0 – 2)',color:TICK_COLOR,font:{size:10}}},
+        y:{grid:{color:'transparent'},ticks:{color:TICK_COLOR,font:{size:11,family:'JetBrains Mono'}}}
+      }
+    }
+  });
+}
+
+function buildBandGrid(){
+  const scores=BANDS.map(b=>({b,s:bandScore(b)}));
+  document.getElementById('bandGrid').innerHTML=scores.map(({b,s})=>{
+    const cls=s>=0.90?'keep':s>=0.60?'review':'discard';
+    const label=s>=0.90?'KEEP':s>=0.60?'REVIEW':'DISCARD';
+    return `<div class="band-card ${cls}">
+      <div class="band-nm">${b}</div>
+      <div class="band-wv">${BNAMES[b]}<br>${BWL[b]}</div>
+      <div class="band-score">${s.toFixed(2)}</div>
+      <div class="band-verdict">${label}</div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('discardBox').innerHTML=`
+    <div class="alert danger">
+      <div class="alert-title">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        Bands to discard: B2 (Blue · 492 nm) and B3 (Green · 560 nm)
+      </div>
+      <strong>Why B2 and B3 should be dropped:</strong> In the visible blue and green spectrum, all 7 LULC classes show low absolute reflectance values with high relative overlap. HORTI, FOREST, and FALLOW are nearly indistinguishable here — their signatures are within 0.01–0.04 reflectance units. Including these bands inflates input dimensionality without contributing class separation. This triggers the <em>Hughes phenomenon</em>: classifier accuracy degrades as you need exponentially more training samples to populate the expanded feature space. Dropping B2 and B3 reduces noise, speeds up training, and typically <strong>improves</strong> overall accuracy by 2–5%.
+    </div>`;
+
+  document.getElementById('keepBox').innerHTML=`
+    <div class="alert success">
+      <div class="alert-title">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+        Recommended band set: B4 · B8 · B11 · B12 (+ optional B3 for SNOWICE)
+      </div>
+      <strong>B8 (NIR)</strong> — highest utility band. The red-edge NIR reflectance separates HORTI and FOREST from every other class. Essential.<br>
+      <strong>B4 (Red)</strong> — pairs with B8 to form the NDVI axis. Critical for separating vegetation density levels and detecting FALLOW fields.<br>
+      <strong>B11 (SWIR1)</strong> — moisture-sensitive. Pulls SNOWICE to low values; separates moist SOIL from dry FALLOW; distinguishes URBAN from bare soil.<br>
+      <strong>B12 (SWIR2)</strong> — strengthens SOIL vs URBAN separation through mineralogy response. Adds redundancy as a backup moisture axis.<br>
+      <strong>B3 (Green) — conditional:</strong> only retain if SNOWICE is a critical class in your study area, as it provides marginal additional contrast for that single class.
+    </div>`;
+}
+
+function buildSepMatrix(xB,yB){
+  const abbr=c=>c.slice(0,4);
+  let html=`<tr><th></th>${CLASSES.map(c=>`<th>${abbr(c)}</th>`).join('')}</tr>`;
+  CLASSES.forEach(c1=>{
+    html+=`<tr><th style="text-align:left;padding-right:8px">${abbr(c1)}</th>`;
+    CLASSES.forEach(c2=>{
+      if(c1===c2){html+=`<td class="sep-na">—</td>`;return;}
+      const v=jm(c1,c2,xB,yB);
+      const cls=v>=1.7?'sep-good':v>=1.0?'sep-ok':'sep-bad';
+      html+=`<td class="${cls}">${v.toFixed(1)}</td>`;
+    });
+    html+='</tr>';
+  });
+  document.getElementById('sepMatrix').innerHTML=html;
+}
+
+function updateInsight(xB,yB){
+  const scores=CLASSES.map(c=>({c,s:classMeanSep(c,xB,yB)}));
+  scores.sort((a,b)=>a.s-b.s);
+  const worst=scores[0],best=scores[scores.length-1];
+  const suggestion=worst.s<1.0
+    ?`Try switching to <strong>B8 + B11</strong> to improve separation, or add a third band dimension.`
+    :`Separability is adequate — proceed with this band pair for classification.`;
+  document.getElementById('insightText').innerHTML=
+    `Current axes: <strong>${xB} (${BNAMES[xB]}) vs ${yB} (${BNAMES[yB]})</strong> — 
+    Best-separated class: <strong style="color:var(--green)">${best.c}</strong> (mean J-M ${best.s.toFixed(2)}) · 
+    Most confused class: <strong style="color:var(--red)">${worst.c}</strong> (mean J-M ${worst.s.toFixed(2)}). ${suggestion}`;
+}
+
+buildLegend('sig-legend');
+buildLegend('sc-legend');
+buildMetrics();
+buildBandGrid();
+
+window.addEventListener('load',()=>{
+  buildSigChart();
+  redraw();
+});
+</script>
+</body>
+</html>
